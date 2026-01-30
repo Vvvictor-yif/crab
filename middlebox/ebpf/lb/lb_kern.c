@@ -1,5 +1,7 @@
 #include <linux/bpf.h>
 #include <bpf/bpf_helpers.h>
+#include <bpf/libbpf_legacy.h>
+#include "../headers/bpf_legacy.h"
 #include <bpf/bpf_endian.h>
 #include <linux/in.h>
 
@@ -30,33 +32,33 @@ struct __attribute__((packed)) ipv4_psd_header {
 };
 
 
-struct bpf_map_def SEC("maps") targets_map = {
-	.type        = BPF_MAP_TYPE_ARRAY,
-	.key_size    = sizeof(__u32),
-	.value_size  = sizeof(__u32),
-	.max_entries = MAX_TARGET_COUNT,
-};
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __uint(key_size, sizeof(__u32));
+    __uint(value_size, sizeof(__u32));
+    __uint(max_entries, MAX_TARGET_COUNT);
+} targets_map SEC(".maps");
 
-struct bpf_map_def SEC("maps") macs_map = {
-	.type        = BPF_MAP_TYPE_HASH,
-	.key_size    = sizeof(__u32),
-	.value_size  = sizeof(struct eth_addr),
-	.max_entries = MAX_TARGET_COUNT,
-};
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(key_size, sizeof(__u32));
+    __uint(value_size, sizeof(struct eth_addr));
+    __uint(max_entries, MAX_TARGET_COUNT);
+} macs_map SEC(".maps");
 
-struct bpf_map_def SEC("maps") targets_count = {
-	.type        = BPF_MAP_TYPE_ARRAY,
-	.key_size    = sizeof(__u32),
-	.value_size  = sizeof(__u32),
-	.max_entries = 1,
-};
+struct {
+    __uint(type, BPF_MAP_TYPE_ARRAY);
+    __uint(key_size, sizeof(__u32));
+    __uint(value_size, sizeof(__u32));
+    __uint(max_entries, 1);
+} targets_count SEC(".maps");
 
-struct bpf_map_def SEC("maps") cpu_rr_idx = {
-	.type        = BPF_MAP_TYPE_PERCPU_ARRAY,
-	.key_size    = sizeof(__u32),
-	.value_size  = sizeof(__u32),
-	.max_entries = 1,
-};
+struct {
+    __uint(type, BPF_MAP_TYPE_PERCPU_ARRAY);
+    __uint(key_size, sizeof(__u32));
+    __uint(value_size, sizeof(__u32));
+    __uint(max_entries, 1);
+} cpu_rr_idx SEC(".maps");
 
 static __always_inline __u16 csum_reduce_helper(__u32 csum)
 {
@@ -210,9 +212,9 @@ static __always_inline int handle_syn(struct xdp_md *ctx, struct ethhdr *ethh,
 			sizeof(struct tcphdr) + sizeof(struct redir_opt), 0);
 	opt = ptr + sizeof(struct redir_opt);
 	#pragma unroll
-	for (i=0;i<MAX_OPT_WORDS;i++) {
-		if (opt + 1 > data_end)
-			break;
+	for (i = 0; i < MAX_OPT_WORDS; i++) {
+		if ((void *)(opt + 1) > data_end)
+			return XDP_ABORTED;
 
 		csum = bpf_csum_diff(0, 0, opt, sizeof(__u32), csum);
 		opt++;

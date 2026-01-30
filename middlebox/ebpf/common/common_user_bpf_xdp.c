@@ -21,7 +21,7 @@ int xdp_link_attach(int ifindex, __u32 xdp_flags, int prog_fd)
 	int err;
 
 	/* libbpf provide the XDP net_device link-level hook attach helper */
-	err = bpf_set_link_xdp_fd(ifindex, prog_fd, xdp_flags);
+	err = bpf_xdp_attach(ifindex, prog_fd, xdp_flags, NULL);
 	if (err == -EEXIST && !(xdp_flags & XDP_FLAGS_UPDATE_IF_NOEXIST)) {
 		/* Force mode didn't work, probably because a program of the
 		 * opposite type is loaded. Let's unload that and try loading
@@ -32,9 +32,9 @@ int xdp_link_attach(int ifindex, __u32 xdp_flags, int prog_fd)
 
 		xdp_flags &= ~XDP_FLAGS_MODES;
 		xdp_flags |= (old_flags & XDP_FLAGS_SKB_MODE) ? XDP_FLAGS_DRV_MODE : XDP_FLAGS_SKB_MODE;
-		err = bpf_set_link_xdp_fd(ifindex, -1, xdp_flags);
+		err = bpf_xdp_detach(ifindex, xdp_flags, NULL);
 		if (!err)
-			err = bpf_set_link_xdp_fd(ifindex, prog_fd, old_flags);
+			err = bpf_xdp_attach(ifindex, prog_fd, old_flags, NULL);
 	}
 	if (err < 0) {
 		fprintf(stderr, "ERR: "
@@ -65,7 +65,7 @@ int xdp_link_detach(int ifindex, __u32 xdp_flags, __u32 expected_prog_id)
 	__u32 curr_prog_id;
 	int err;
 
-	err = bpf_get_link_xdp_id(ifindex, &curr_prog_id, xdp_flags);
+	err = bpf_xdp_query_id(ifindex, xdp_flags, &curr_prog_id);
 	if (err) {
 		fprintf(stderr, "ERR: get link xdp id failed (err=%d): %s\n",
 			-err, strerror(-err));
@@ -86,7 +86,7 @@ int xdp_link_detach(int ifindex, __u32 xdp_flags, __u32 expected_prog_id)
 		return EXIT_FAIL;
 	}
 
-	if ((err = bpf_set_link_xdp_fd(ifindex, -1, xdp_flags)) < 0) {
+	if ((err = bpf_xdp_detach(ifindex, xdp_flags, NULL)) < 0) {
 		fprintf(stderr, "ERR: %s() link set xdp failed (err=%d): %s\n",
 			__func__, err, strerror(-err));
 		return EXIT_FAIL_XDP;
@@ -101,51 +101,43 @@ int xdp_link_detach(int ifindex, __u32 xdp_flags, __u32 expected_prog_id)
 
 struct bpf_object *load_bpf_object_file(const char *filename, int ifindex)
 {
-	int first_prog_fd = -1;
 	struct bpf_object *obj;
+	struct bpf_program *prog;
 	int err;
 
-	/* This struct allow us to set ifindex, this features is used for
-	 * hardware offloading XDP programs (note this sets libbpf
-	 * bpf_program->prog_ifindex and foreach bpf_map->map_ifindex).
-	 */
-	struct bpf_prog_load_attr prog_load_attr = {
-		.prog_type = BPF_PROG_TYPE_XDP,
-		.ifindex   = ifindex,
-	};
-	prog_load_attr.file = filename;
-
-	/* Use libbpf for extracting BPF byte-code from BPF-ELF object, and
-	 * loading this into the kernel via bpf-syscall
-	 */
-	err = bpf_prog_load_xattr(&prog_load_attr, &obj, &first_prog_fd);
-	if (err) {
-		fprintf(stderr, "ERR: loading BPF-OBJ file(%s) (%d): %s\n",
-			filename, err, strerror(-err));
+	obj = bpf_object__open_file(filename, NULL);
+	if (!obj) {
+		fprintf(stderr, "ERR: opening BPF-OBJ file(%s): %s\n",
+			filename, strerror(errno));
 		return NULL;
 	}
 
-	/* Notice how a pointer to a libbpf bpf_object is returned */
+	/* Set ifindex for hardware offloading */
+	bpf_object__for_each_program(prog, obj) {
+		bpf_program__set_ifindex(prog, ifindex);
+	}
+
+	err = bpf_object__load(obj);
+	if (err) {
+		fprintf(stderr, "ERR: loading BPF-OBJ file(%s) (%d): %s\n",
+			filename, err, strerror(-err));
+		bpf_object__close(obj);
+		return NULL;
+	}
+
 	return obj;
 }
 
 static struct bpf_object *open_bpf_object(const char *file, int ifindex)
 {
-	int err;
 	struct bpf_object *obj;
 	struct bpf_map *map;
 	struct bpf_program *prog, *first_prog = NULL;
 
-	struct bpf_object_open_attr open_attr = {
-		.file = file,
-		.prog_type = BPF_PROG_TYPE_XDP,
-	};
-
-	obj = bpf_object__open_xattr(&open_attr);
-	if (IS_ERR_OR_NULL(obj)) {
-		err = -PTR_ERR(obj);
-		fprintf(stderr, "ERR: opening BPF-OBJ file(%s) (%d): %s\n",
-			file, err, strerror(-err));
+	obj = bpf_object__open_file(file, NULL);
+	if (!obj) {
+		fprintf(stderr, "ERR: opening BPF-OBJ file(%s): %s\n",
+			file, strerror(errno));
 		return NULL;
 	}
 
@@ -157,12 +149,12 @@ static struct bpf_object *open_bpf_object(const char *file, int ifindex)
 	}
 
 	bpf_object__for_each_map(map, obj) {
-		if (!bpf_map__is_offload_neutral(map))
-			bpf_map__set_ifindex(map, ifindex);
+		bpf_map__set_ifindex(map, ifindex);
 	}
 
 	if (!first_prog) {
 		fprintf(stderr, "ERR: file %s contains no programs\n", file);
+		bpf_object__close(obj);
 		return NULL;
 	}
 
@@ -264,17 +256,20 @@ struct bpf_object *load_bpf_and_xdp_attach(struct config *cfg)
 
 	if (cfg->progsec[0])
 		/* Find a matching BPF prog section name */
-		bpf_prog = bpf_object__find_program_by_title(bpf_obj, cfg->progsec);
-	else
+		bpf_prog = bpf_object__find_program_by_name(bpf_obj, cfg->progsec);
+	else {
 		/* Find the first program */
-		bpf_prog = bpf_program__next(NULL, bpf_obj);
+		bpf_object__for_each_program(bpf_prog, bpf_obj) {
+			break;
+		}
+	}
 
 	if (!bpf_prog) {
 		fprintf(stderr, "ERR: couldn't find a program in ELF section '%s'\n", cfg->progsec);
 		exit(EXIT_FAIL_BPF);
 	}
 
-	strncpy(cfg->progsec, bpf_program__title(bpf_prog, false), sizeof(cfg->progsec));
+	strncpy(cfg->progsec, bpf_program__name(bpf_prog), sizeof(cfg->progsec));
 
 	prog_fd = bpf_program__fd(bpf_prog);
 	if (prog_fd <= 0) {

@@ -14,6 +14,16 @@ LLC ?= llc
 CLANG ?= clang
 CC ?= gcc
 
+ARCH := $(shell uname -m)
+
+ifeq ($(ARCH),aarch64)
+  ARCH_INCLUDE := /usr/include/aarch64-linux-gnu
+else ifeq ($(ARCH),x86_64)
+  ARCH_INCLUDE := /usr/include/x86_64-linux-gnu
+else
+  ARCH_INCLUDE :=
+endif
+
 XDP_C = ${XDP_TARGETS:=.c}
 XDP_OBJ = ${XDP_C:.c=.o}
 USER_C := ${USER_TARGETS:=.c}
@@ -43,9 +53,12 @@ CFLAGS ?= -I$(LIBBPF_DIR)/build/usr/include/ -g
 CFLAGS += -I../headers/
 LDFLAGS ?= -L$(LIBBPF_DIR)
 
-BPF_CFLAGS ?= -I$(LIBBPF_DIR)/build/usr/include/ -I../headers/
-
-LIBS = -l:libbpf.a -lelf $(USER_LIBS)
+BPF_CFLAGS ?= \
+  -I$(LIBBPF_DIR)/build/usr/include/ \
+  -I../headers/ \
+  -I$(ARCH_INCLUDE)
+  
+LIBS = -l:libbpf.a -lelf -lz $(USER_LIBS)
 
 all: llvm-check $(USER_TARGETS) $(XDP_OBJ) $(COPY_LOADER) $(COPY_STATS)
 

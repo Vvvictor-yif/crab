@@ -24,10 +24,6 @@ static inline bool IS_ERR_OR_NULL(const void *ptr)
 int bpf_prog_load_xattr_maps(const struct bpf_prog_load_attr_maps *attr,
 			     struct bpf_object **pobj, int *prog_fd)
 {
-	struct bpf_object_open_attr open_attr = {
-		.file		= attr->file,
-		.prog_type	= attr->prog_type,
-	};
 	struct bpf_program *prog, *first_prog = NULL;
 	enum bpf_attach_type expected_attach_type;
 	enum bpf_prog_type prog_type;
@@ -42,8 +38,8 @@ int bpf_prog_load_xattr_maps(const struct bpf_prog_load_attr_maps *attr,
 		return -EINVAL;
 
 
-	obj = bpf_object__open_xattr(&open_attr);
-	if (IS_ERR_OR_NULL(obj))
+	obj = bpf_object__open_file(attr->file, NULL);
+	if (!obj)
 		return -ENOENT;
 
 	bpf_object__for_each_program(prog, obj) {
@@ -79,11 +75,10 @@ int bpf_prog_load_xattr_maps(const struct bpf_prog_load_attr_maps *attr,
 	for (i = 0; i < attr->nr_pinned_maps; i++)
 		attr->pinned_maps[i].map_fd = -1;
 
-	bpf_map__for_each(map, obj) {
+	bpf_object__for_each_map(map, obj) {
 		const char* mapname = bpf_map__name(map);
 
-		if (!bpf_map__is_offload_neutral(map))
-			bpf_map__set_ifindex(map, attr->ifindex);
+		bpf_map__set_ifindex(map, attr->ifindex);
                         /* Was: map->map_ifindex = attr->ifindex; */
 
 		for (i = 0; i < attr->nr_pinned_maps; i++) {
@@ -125,7 +120,7 @@ int bpf_prog_load_xattr_maps(const struct bpf_prog_load_attr_maps *attr,
 	}
 
 	/* Pin the maps that were not loaded via pinned filename */
-	bpf_map__for_each(map, obj) {
+	bpf_object__for_each_map(map, obj) {
 		const char* mapname = bpf_map__name(map);
 
 		for (i = 0; i < attr->nr_pinned_maps; i++) {

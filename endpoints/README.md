@@ -33,5 +33,5 @@ sudo insmod lbbps_main
 To configure the module:
 
 ```
-./cfg_lbbs vip port net_mask # e.g. sudo ./cfg_lbbps 10.90.44.217 8080 0xFFFFFFF0
+sudo ./cfg_lbbs vip port net_mask # e.g. sudo ./cfg_lbbps 10.90.44.217 8080 0xFFFFFFF0
 ```

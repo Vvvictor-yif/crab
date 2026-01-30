@@ -24,6 +24,7 @@ struct config {
 	int xsk_if_queue;
 	bool xsk_poll_mode;
 	char targets[4096];
+	bool quiet;
 };
 
 /* Defined in common_params.o */

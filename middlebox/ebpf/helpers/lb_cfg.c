@@ -154,5 +154,9 @@ int main(int argc, char **argv)
 				errno, strerror(errno));
 		return -1;
 	}
+
+	if (!cfg.quiet) {
+		printf("Successfully configured %d targets on device %s\n", target_count, cfg.ifname);
+	}
 	return EXIT_OK;
 }
