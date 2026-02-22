@@ -137,7 +137,7 @@ static __always_inline int handle_syn(struct xdp_md *ctx, struct ethhdr *ethh,
 	__u32 size = sizeof(struct iphdr);
 	void *data_end = (void *)(long)ctx->data_end;
 	void *ptr;
-	__u32 *opt;
+	//__u32 *opt;
 	struct redir_opt ropt;
 	struct ipv4_psd_header psdh;
 	__u32 csum;
@@ -207,18 +207,22 @@ static __always_inline int handle_syn(struct xdp_md *ctx, struct ethhdr *ethh,
 	__builtin_memcpy(ptr, &ropt, sizeof(struct redir_opt));
 
 	/* Fix TCP CSUM */
-	tcph->check = 0;
-	csum = bpf_csum_diff(0, 0, (__be32 *)tcph,
-			sizeof(struct tcphdr) + sizeof(struct redir_opt), 0);
-	opt = ptr + sizeof(struct redir_opt);
-	#pragma unroll
-	for (i = 0; i < MAX_OPT_WORDS; i++) {
-		if ((void *)(opt + 1) > data_end)
-			return XDP_ABORTED;
+    tcph->check = 0;
+    // 基础校验和：TCP 头部 + 我们插入的 redir_opt
+    csum = bpf_csum_diff(0, 0, (__be32 *)tcph,
+            sizeof(struct tcphdr) + sizeof(struct redir_opt), 0);
+    
+    // 记录原始选项的起始位置
+    __u32 *opt_base = (__u32 *)(ptr + sizeof(struct redir_opt));
 
-		csum = bpf_csum_diff(0, 0, opt, sizeof(__u32), csum);
-		opt++;
-	}
+    #pragma unroll
+    for (i = 0; i < MAX_OPT_WORDS; i++) {
+        // 使用 opt_base + i + 1 进行明确的边界检查
+        if ((void *)(opt_base + i + 1) > data_end)
+            break; // 这里用 break 比 return 更安全，处理变长选项
+
+        csum = bpf_csum_diff(0, 0, &opt_base[i], sizeof(__u32), csum);
+    }
 	csum = csum_reduce_helper(csum);
 	psdh.src_addr = iph->saddr;
 	psdh.dst_addr = iph->daddr;
