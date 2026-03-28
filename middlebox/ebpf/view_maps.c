@@ -238,8 +238,8 @@ static void dump_single_u32_map(const char *ifname, const char *map_name, const 
 }
 
 int main(int argc, char **argv) {
-    // Default to ens256 if not provided
-    const char *ifname = "ens256";
+    // Default to ens160 if not provided
+    const char *ifname = "ens160";
     if (argc >= 2 && argv[1] && argv[1][0]) {
         ifname = argv[1];
     }

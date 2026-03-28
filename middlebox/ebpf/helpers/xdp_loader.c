@@ -12,6 +12,8 @@ static const char *__doc__ = "XDP loader\n"
 #include <unistd.h>
 #include <time.h>
 
+#include <dirent.h>
+
 #include <bpf/bpf.h>
 #include <bpf/libbpf.h>
 
@@ -73,31 +75,45 @@ const char *map_names[]   =  {"macs_map", "targets_map"};
 /* Pinning maps under /sys/fs/bpf in subdir */
 int pin_maps_in_bpf_object(struct bpf_object *bpf_obj, struct config *cfg)
 {
-	char map_filename[PATH_MAX];
-	int err, len, i;
+	int err;
+	DIR *dir;
+	struct dirent *de;
+	char path[PATH_MAX];
 
-	for (i=0;i<MAP_COUNT;i++) {
-		len = snprintf(map_filename, PATH_MAX, "%s/%s/%s",
-				pin_basedir, cfg->ifname, map_names[i]);
-		if (len < 0) {
-			fprintf(stderr, "ERR: creating map_name\n");
-			return EXIT_FAIL_OPTION;
-		}
-
-		/* Existing/previous XDP prog might not have cleaned up */
-		if (access(map_filename, F_OK ) != -1 ) {
-			if (verbose)
-				printf(" - Unpinning (remove) prev maps in %s/\n",
-						cfg->pin_dir);
-
-			/* Basically calls unlink(3) on map_filename */
-			err = bpf_object__unpin_maps(bpf_obj, cfg->pin_dir);
-			if (err) {
-				fprintf(stderr, "ERR: UNpinning maps in %s\n", cfg->pin_dir);
-				return EXIT_FAIL_BPF;
-			}
-		}
+	/* Ensure pin_dir exists; create if necessary. */
+	if (mkdir(cfg->pin_dir, 0700) && errno != EEXIST) {
+		fprintf(stderr, "ERR: creating pin dir %s: %s\n",
+			cfg->pin_dir, strerror(errno));
+		return EXIT_FAIL_BPF;
 	}
+
+	/* Best-effort cleanup of any previously pinned maps in pin_dir. */
+	dir = opendir(cfg->pin_dir);
+	if (!dir) {
+		fprintf(stderr, "ERR: opendir(%s) failed: %s\n",
+			cfg->pin_dir, strerror(errno));
+		return EXIT_FAIL_BPF;
+	}
+	while ((de = readdir(dir)) != NULL) {
+		/* Skip . and .. */
+		if (de->d_name[0] == '.' &&
+		   (de->d_name[1] == '\0' ||
+		    (de->d_name[1] == '.' && de->d_name[2] == '\0')))
+			continue;
+
+		if (snprintf(path, PATH_MAX, "%s/%s", cfg->pin_dir,
+			    de->d_name) >= PATH_MAX)
+			continue;
+
+		if (verbose)
+			printf(" - Unpinning (remove) prev map %s\n", path);
+
+		if (unlink(path) && errno != ENOENT)
+			fprintf(stderr, "WARN: unlink(%s) failed: %s\n",
+				path, strerror(errno));
+	}
+	closedir(dir);
+
 	if (verbose)
 		printf(" - Pinning maps in %s/\n", cfg->pin_dir);
 
