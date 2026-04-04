@@ -8,6 +8,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/types.h>
+#include <arpa/inet.h>
 #include <bpf/bpf.h>
 #include <bpf/libbpf.h>
 #include <stdio.h>
@@ -251,6 +252,44 @@ int main(int argc, char **argv) {
     dump_macs_map(ifname);
     dump_single_u32_map(ifname, "targets_count", "Targets Count Map");
     dump_single_u32_map(ifname, "cpu_rr_idx", "CPU RR Index Map");
+
+    /* QUIC connection tracking map */
+    {
+        char path[512] = {0};
+        int fd = open_pinned_map_smart(ifname, "quic_conn_map", path, sizeof(path));
+        if (fd >= 0) {
+            struct {
+                __u32 src_ip;
+                __u16 src_port;
+                __u16 dst_port;
+            } key, next_key;
+            struct {
+                __u32 backend_ip;
+            } val;
+            int ret;
+
+            printf("\nQUIC Connection Tracking Map (opened: %s)\n", path);
+            ret = bpf_map_get_next_key(fd, NULL, &key);
+            if (ret != 0) {
+                printf("  (empty)\n");
+            }
+            while (ret == 0) {
+                if (bpf_map_lookup_elem(fd, &key, &val) == 0) {
+                    printf("  src=");
+                    print_ipv4_dual(key.src_ip);
+                    printf(":%u dst_port=%u -> backend=",
+                           ntohs(key.src_port), ntohs(key.dst_port));
+                    print_ipv4_dual(val.backend_ip);
+                    printf("\n");
+                }
+                ret = bpf_map_get_next_key(fd, &key, &next_key);
+                key = next_key;
+            }
+            close(fd);
+        } else {
+            printf("\nQUIC Connection Tracking Map: NOT FOUND (no QUIC LB loaded)\n");
+        }
+    }
 
     return 0;
 }

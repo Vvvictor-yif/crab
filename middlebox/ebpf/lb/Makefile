@@ -1,4 +1,4 @@
-XDP_TARGETS:= lb_kern
+XDP_TARGETS:= lb_kern lb_kern_quic
 
 LLC ?= llc
 CLANG ?= clang

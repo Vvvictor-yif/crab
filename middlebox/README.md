@@ -34,6 +34,8 @@ cd ebpf
 make
 ```
 
+### TCP Load Balancer
+
 To load the eBPF module:
 
 ```
@@ -46,6 +48,32 @@ To configure the eBPF module:
 
 ```
 sudo ./helpers/lb_cfg --dev DEVICE\_NAME --targets ip1@mac1,ip2@mac2
+```
+
+### QUIC Load Balancer
+
+The QUIC load balancer adapts the CRAB mechanism for QUIC traffic (UDP-based).
+It uses connection tracking to forward handshake packets and subsequent data
+packets to the selected backend.
+
+To load the QUIC eBPF module:
+
+```
+mount -t bpf bpf /sys/fs/bpf/
+sudo sysctl net.core.bpf_jit_enable=1
+sudo ./helpers/xdp_loader --dev DEVICE\_NAME --filename lb/lb_kern_quic.o --native-mode
+```
+
+To configure (same as TCP, targets are QUIC backend servers):
+
+```
+sudo ./helpers/lb_cfg --dev DEVICE\_NAME --targets ip1@mac1,ip2@mac2
+```
+
+To view connection tracking state:
+
+```
+sudo ./view_maps DEVICE\_NAME
 ```
 
 
